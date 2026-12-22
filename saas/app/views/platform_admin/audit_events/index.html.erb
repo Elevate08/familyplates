@@ -72,7 +72,7 @@
         <% if @category != "changes" %>
           <div class="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
             <label class="inline-flex items-center gap-2 cursor-pointer select-none text-xs font-medium text-slate-600 dark:text-slate-400">
-              <%= f.check_box :hide_views, { checked: @hide_views, onchange: "this.form.submit();", class: "w-4 h-4 rounded text-primary-600 focus:ring-primary-500 border-slate-300 dark:border-slate-700 cursor-pointer" }, "1", "0" %>
+              <%= f.check_box :hide_views, { checked: @hide_views, data: { controller: "auto-submit", action: "change->auto-submit#submit" }, class: "w-4 h-4 rounded text-primary-600 focus:ring-primary-500 border-slate-300 dark:border-slate-700 cursor-pointer" }, "1", "0" %>
               <span>Hide page views (read events like <code>household.viewed</code>)</span>
             </label>
             <% if @hide_views %>
