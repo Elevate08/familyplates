@@ -116,12 +116,13 @@ test.describe("Stripe & Subscriptions (Hosted Mode)", () => {
     // (elements-inner-habanero) with a "Card" accordion button; before, it was
     // in the page with a "Pay with card" button or a radio. stripeField looks
     // in every frame, page first, and matches fields by their autocomplete
-    // purpose before Stripe's own ids, which change between redesigns. The
+    // token (the new form writes "billing postal-code", hence ~=) before
+    // Stripe's own ids, which change between redesigns. The
     // click is dispatched (the old button sat zero-size under a cover) and
     // retried, because a click before Stripe hydrates is ignored. The card
     // fields must open: a Checkout page without them has changed shape, and
     // the test should fail rather than skip the payment it is named for.
-    const cardNumberSelectors = ['input[autocomplete="cc-number"]', "#cardNumber", "#Field-numberInput"];
+    const cardNumberSelectors = ['input[autocomplete~="cc-number"]', "#cardNumber", "#payment-numberInput"];
     await expect(async () => {
       const cardChoice =
         (await stripeField(page, [
@@ -137,29 +138,29 @@ test.describe("Stripe & Subscriptions (Hosted Mode)", () => {
 
     await (await requireStripeField(page, "card number", cardNumberSelectors)).fill("4242 4242 4242 4242");
     await (
-      await requireStripeField(page, "expiry", ['input[autocomplete="cc-exp"]', "#cardExpiry", "#Field-expiryInput"])
+      await requireStripeField(page, "expiry", ['input[autocomplete~="cc-exp"]', "#cardExpiry", "#payment-expiryInput"])
     ).fill("12 / 34");
     await (
-      await requireStripeField(page, "CVC", ['input[autocomplete="cc-csc"]', "#cardCvc", "#Field-cvcInput"])
+      await requireStripeField(page, "CVC", ['input[autocomplete~="cc-csc"]', "#cardCvc", "#payment-cvcInput"])
     ).fill("123");
     // Name on card: asked for by the old page, optional in the new one.
-    const name = await stripeField(page, ['input[autocomplete="cc-name"]', "#billingName", 'input[name="billingName"]']);
+    const name = await stripeField(page, ['input[autocomplete~="cc-name"]', "#billingName", "#payment-nameInput"]);
     if (name) await name.fill("Test Dad");
 
     // A postal code is asked for only where the billing country uses one, and
     // the country defaults to wherever the runner's IP geolocates.
-    const country = await stripeField(page, ['select[autocomplete="country"]', "#billingCountry", "#Field-countryInput"]);
+    const country = await stripeField(page, ['select[autocomplete~="country"]', "#billingCountry", "#payment-countryInput"]);
     if (country) await country.selectOption("US");
     await (
       await requireStripeField(page, "postal code", [
-        'input[autocomplete="postal-code"]',
+        'input[autocomplete~="postal-code"]',
         "#billingPostalCode",
-        "#Field-postalCodeInput",
+        "#payment-postalCodeInput",
       ])
     ).fill("10001");
 
     // Link is opted in by default and then insists on a phone number.
-    const saveWithLink = await stripeField(page, ["#enableStripePass"], { visible: false });
+    const saveWithLink = await stripeField(page, ["#enableStripePass", "#payment-linkOptInInput"], { visible: false });
     if (saveWithLink && (await saveWithLink.isChecked())) {
       await saveWithLink.uncheck({ force: true });
     }
