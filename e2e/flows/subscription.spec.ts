@@ -112,7 +112,8 @@ test.describe("Stripe & Subscriptions (Hosted Mode)", () => {
     await expect(page.locator("body")).toContainText("$50.00");
 
     // Checkout lists its payment methods closed. Card is chosen through the
-    // accordion's "Pay with card" button; Stripe draws the radio beside it as
+    // accordion's card button ("Card" since December 2026, "Pay with card"
+    // before; both names are accepted). Stripe draws the radio beside it as
     // a decorative span, so it cannot be checked (older pages used a real
     // radio, still tried as a fallback). The button is zero-size under a cover
     // that takes the pointer, so the click is dispatched rather than aimed. A
@@ -121,7 +122,7 @@ test.describe("Stripe & Subscriptions (Hosted Mode)", () => {
     // Checkout page without them has changed shape, and the test should fail
     // rather than skip the payment it is named for.
     const cardNumber = page.locator("#cardNumber");
-    const payWithCard = page.getByRole("button", { name: "Pay with card" });
+    const payWithCard = page.getByRole("button", { name: /^(Pay with card|Card)$/ });
     const cardRadio = page.locator('input[type=radio][value="card"], input#payment-method-accordion-item-title-card');
     await expect(async () => {
       if (await payWithCard.count()) {
