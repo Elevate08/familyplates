@@ -1,4 +1,4 @@
-import { test, expect, APIRequestContext } from "@playwright/test";
+import { test, expect, APIRequestContext, Locator, Page } from "@playwright/test";
 import { resetDatabase, preparePageForSnapshot, fastSignIn } from "../support/test-helpers";
 
 test.describe("Stripe & Subscriptions (Hosted Mode)", () => {
@@ -111,44 +111,67 @@ test.describe("Stripe & Subscriptions (Hosted Mode)", () => {
     }
     await expect(page.locator("body")).toContainText("$50.00");
 
-    // Checkout lists its payment methods closed. Card is chosen through the
-    // accordion's "Pay with card" button; Stripe draws the radio beside it as
-    // a decorative span, so it cannot be checked (older pages used a real
-    // radio, still tried as a fallback). The button is zero-size under a cover
-    // that takes the pointer, so the click is dispatched rather than aimed. A
-    // click that lands before Stripe's page has hydrated is ignored, so the
-    // choice is retried until the card fields open. They must open: a
-    // Checkout page without them has changed shape, and the test should fail
-    // rather than skip the payment it is named for.
-    const cardNumber = page.locator("#cardNumber");
-    const payWithCard = page.getByRole("button", { name: "Pay with card" });
-    const cardRadio = page.locator('input[type=radio][value="card"], input#payment-method-accordion-item-title-card');
+    // Checkout lists its payment methods closed and card must be chosen. Since
+    // December 2026 Stripe draws the payment form inside an Elements iframe
+    // (elements-inner-habanero) with a "Card" accordion button; before, it was
+    // in the page with a "Pay with card" button or a radio. stripeField looks
+    // in every frame, page first, and matches fields by their autocomplete
+    // token (the new form writes "billing postal-code", hence ~=) before
+    // Stripe's own ids, which change between redesigns. The
+    // click is dispatched (the old button sat zero-size under a cover) and
+    // retried, because a click before Stripe hydrates is ignored. The card
+    // fields must open: a Checkout page without them has changed shape, and
+    // the test should fail rather than skip the payment it is named for.
+    const cardNumberSelectors = ['input[autocomplete~="cc-number"]', "#cardNumber", "#payment-numberInput"];
     await expect(async () => {
-      if (await payWithCard.count()) {
-        await payWithCard.first().dispatchEvent("click", {}, { timeout: 2_000 });
-      } else {
-        await cardRadio.first().check({ force: true, timeout: 2_000 });
-      }
-      await expect(cardNumber).toBeVisible({ timeout: 2_000 });
+      const cardChoice =
+        (await stripeField(page, [
+          // "Card" (whose text also lists the brands) or "Pay with card".
+          "role=button[name=/^(pay with )?card\\b/i]",
+        ])) ??
+        (await stripeField(page, ['input[type=radio][value="card"]', "input#payment-method-accordion-item-title-card"], {
+          visible: false,
+        }));
+      if (cardChoice) await cardChoice.dispatchEvent("click", {}, { timeout: 2_000 });
+      expect(await stripeField(page, cardNumberSelectors), "card number field").not.toBeNull();
     }).toPass({ timeout: 20_000 });
-    await cardNumber.fill("4242 4242 4242 4242");
-    await page.locator("#cardExpiry").fill("12 / 34");
-    await page.locator("#cardCvc").fill("123");
-    await page.locator("#billingName").fill("Test Dad");
+
+    await (await requireStripeField(page, "card number", cardNumberSelectors)).fill("4242 4242 4242 4242");
+    await (
+      await requireStripeField(page, "expiry", ['input[autocomplete~="cc-exp"]', "#cardExpiry", "#payment-expiryInput"])
+    ).fill("12 / 34");
+    await (
+      await requireStripeField(page, "CVC", ['input[autocomplete~="cc-csc"]', "#cardCvc", "#payment-cvcInput"])
+    ).fill("123");
+    // Name on card: asked for by the old page, optional in the new one.
+    const name = await stripeField(page, ['input[autocomplete~="cc-name"]', "#billingName", "#payment-nameInput"]);
+    if (name) await name.fill("Test Dad");
 
     // A postal code is asked for only where the billing country uses one, and
     // the country defaults to wherever the runner's IP geolocates.
-    const country = page.locator("#billingCountry");
-    if (await country.count()) await country.selectOption("US");
-    await page.locator("#billingPostalCode").fill("10001");
+    const country = await stripeField(page, ['select[autocomplete~="country"]', "#billingCountry", "#payment-countryInput"]);
+    if (country) await country.selectOption("US");
+    await (
+      await requireStripeField(page, "postal code", [
+        'input[autocomplete~="postal-code"]',
+        "#billingPostalCode",
+        "#payment-postalCodeInput",
+      ])
+    ).fill("10001");
 
     // Link is opted in by default and then insists on a phone number.
-    const saveWithLink = page.locator("#enableStripePass");
-    if ((await saveWithLink.count()) && (await saveWithLink.isChecked())) {
+    const saveWithLink = await stripeField(page, ["#enableStripePass", "#payment-linkOptInInput"], { visible: false });
+    if (saveWithLink && (await saveWithLink.isChecked())) {
       await saveWithLink.uncheck({ force: true });
     }
 
-    await page.locator("button[type=submit].SubmitButton").click();
+    await (
+      await requireStripeField(page, "submit button", [
+        "button[type=submit].SubmitButton",
+        "#payment-form-submit-button",
+        'role=button[name="Subscribe"s]',
+      ])
+    ).click();
 
     // Back on FamilyPlates, activated by the sync on return rather than by a
     // webhook, which never reaches a CI runner.
@@ -259,4 +282,39 @@ async function stripeGet(request: APIRequestContext, key: string, path: string) 
   const body = await response.json();
   expect(response.ok(), JSON.stringify(body)).toBeTruthy();
   return body;
+}
+
+// The first matching element in any frame of the page, page first; null if
+// none. Stripe Checkout moves its payment form between the page and iframes.
+async function stripeField(page: Page, selectors: string[], { visible = true } = {}): Promise<Locator | null> {
+  for (const frame of page.frames()) {
+    for (const selector of selectors) {
+      const match = frame.locator(selector).first();
+      if (!(await match.count().catch(() => 0))) continue;
+      if (!visible || (await match.isVisible().catch(() => false))) return match;
+    }
+  }
+  return null;
+}
+
+// stripeField, failing with every input and button the page's frames hold,
+// so a Checkout redesign names its new fields in the test output.
+async function requireStripeField(page: Page, what: string, selectors: string[]): Promise<Locator> {
+  const match = await stripeField(page, selectors);
+  if (match) return match;
+  const seen: string[] = [];
+  for (const frame of page.frames()) {
+    const fields = await frame
+      .locator("input, select, button")
+      .evaluateAll((els) =>
+        els.map((el) =>
+          ["id", "name", "autocomplete", "aria-label", "type"]
+            .map((a) => `${a}=${el.getAttribute(a) ?? ""}`)
+            .join(" ") + ` text=${(el.textContent ?? "").trim().slice(0, 30)}`,
+        ),
+      )
+      .catch(() => []);
+    if (fields.length) seen.push(`${frame.url().slice(0, 80)}\n  ${fields.join("\n  ")}`);
+  }
+  throw new Error(`Stripe Checkout has no ${what} (${selectors.join(", ")}). Fields seen:\n${seen.join("\n")}`);
 }

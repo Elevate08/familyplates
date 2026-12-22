@@ -64,7 +64,11 @@ end
 
 group :test do
   # Use system testing [https://guides.rubyonrails.org/testing.html#system-testing]
-  gem "capybara"
+  # Capybara 3.40.0 (the last release, 2024) clears storage with origin "*",
+  # which Chrome 158+ rejects, failing every system test in teardown
+  # (teamcapybara/capybara#2865). Pinned to the merged fix until a release
+  # ships it; then go back to the released gem.
+  gem "capybara", github: "teamcapybara/capybara", ref: "0a1a87bbcee0b1380e3aa547cabc062e35946fdb"
   gem "selenium-webdriver"
 end
 
